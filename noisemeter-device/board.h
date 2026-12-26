@@ -66,6 +66,29 @@ extern HWCDC USBSerial;
 #include <HWCDC.h>
 extern HWCDC USBSerial;
 
+#elif defined(BOARD_OLIMEX_S3)
+
+/* Olimex ESP32-S3-DevKit-LiPo with Adafruit SPH0645 breakout.
+ * Wiring: BCLK GPIO7, LRCL/WS GPIO8, DOUT GPIO9, SEL to GND (left
+ * channel). Avoid GPIO0 (button/strapping, used as button here),
+ * GPIO5 (external power detect), GPIO6 (battery ADC), GPIO38 (LED),
+ * GPIO47/48 (pUEXT I2C) and GPIO33-37 (octal PSRAM). */
+#define PIN_LED1    GPIO_NUM_38
+#define PIN_BUTTON  GPIO_NUM_0
+#define I2S_WS      GPIO_NUM_8
+#define I2S_SCK     GPIO_NUM_7
+#define I2S_SD      GPIO_NUM_9
+#define I2S_PORT    I2S_NUM_0
+#define I2S_FORMAT  I2S_CHANNEL_FMT_ONLY_LEFT
+/* Native USB-C port (USB Serial/JTAG). The Arduino core names this
+ * object HWCDCSerial and only defines it with ARDUINO_USB_MODE=1 and
+ * ARDUINO_USB_CDC_ON_BOOT=1, both set for the olimex-s3 environment. */
+#define SERIAL      HWCDCSerial
+
+#define USE_MIC_SPH0645
+
+#include <HWCDC.h>
+
 #elif defined(BOARD_BREADBOARD)
 
 #define PIN_LED1    GPIO_NUM_36 // random choice

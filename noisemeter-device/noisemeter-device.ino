@@ -47,7 +47,14 @@ constexpr auto OTA_INTERVAL_SEC = HR_TO_SEC(24);
 /** Maximum number of data packets to retain when WiFi is unavailable. */
 constexpr auto MAX_SAVED_PACKETS = 7 * 24 * 60;
 
-static API::DeviceConfig config;
+/* Defaults used until the server config is fetched. Without them,
+ * measurementFrequency is 0 in UPLOAD_DISABLED builds (config is
+ * never fetched) and loop() asserts in vTaskDelayUntil. */
+static API::DeviceConfig config = {
+  .timestamp = {},
+  .measurementFrequency = 60,
+  .sendFrequency = MIN_TO_SEC(5),
+};
 
 static int uploadCountdown = 0;
 static int otaCountdown = 0; // zero to force check on first upload

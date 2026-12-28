@@ -106,6 +106,16 @@ void setup()
   // Useful as a "reset" button to overwrite currently saved credentials.
   pinMode(PIN_BUTTON, INPUT_PULLUP);
 
+#if defined(BOARD_OLIMEX_S3)
+  // Microphone breakout on six consecutive header pins (see board.h).
+  // SEL low selects the left channel. GPIO18/GPIO8 are wired to the
+  // GND/+3.3V rails and must remain high-impedance inputs.
+  pinMode(PIN_MIC_SEL, OUTPUT);
+  digitalWrite(PIN_MIC_SEL, LOW);
+  pinMode(PIN_MIC_GND, INPUT);
+  pinMode(PIN_MIC_3V3, INPUT);
+#endif
+
   SERIAL.begin(115200);
 
   if (xTaskCreate(measurementHandler, "dba", 2048, nullptr,

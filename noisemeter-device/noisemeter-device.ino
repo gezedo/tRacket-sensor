@@ -47,7 +47,14 @@ constexpr auto OTA_INTERVAL_SEC = HR_TO_SEC(24);
 /** Maximum number of data packets to retain when WiFi is unavailable. */
 constexpr auto MAX_SAVED_PACKETS = 7 * 24 * 60;
 
-static API::DeviceConfig config;
+/* Defaults used until the server config is fetched. Without them,
+ * measurementFrequency is 0 in UPLOAD_DISABLED builds (config is
+ * never fetched) and loop() asserts in vTaskDelayUntil. */
+static API::DeviceConfig config = {
+  .timestamp = {},
+  .measurementFrequency = 60,
+  .sendFrequency = MIN_TO_SEC(5),
+};
 
 static int uploadCountdown = 0;
 static int otaCountdown = 0; // zero to force check on first upload
@@ -105,6 +112,16 @@ void setup()
   // Grounding this pin (e.g. with a button) will force access open to start.
   // Useful as a "reset" button to overwrite currently saved credentials.
   pinMode(PIN_BUTTON, INPUT_PULLUP);
+
+#if defined(BOARD_OLIMEX_S3)
+  // Microphone breakout on six consecutive header pins (see board.h).
+  // SEL low selects the left channel. GPIO18/GPIO8 are wired to the
+  // GND/+3.3V rails and must remain high-impedance inputs.
+  pinMode(PIN_MIC_SEL, OUTPUT);
+  digitalWrite(PIN_MIC_SEL, LOW);
+  pinMode(PIN_MIC_GND, INPUT);
+  pinMode(PIN_MIC_3V3, INPUT);
+#endif
 
   SERIAL.begin(115200);
 

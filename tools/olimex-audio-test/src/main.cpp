@@ -60,6 +60,10 @@ void setup()
     ESP_ERROR_CHECK(i2s_channel_enable(rx_chan));
 
     HWCDCSerial.begin(115200);
+    /* Marker line: 22 chars + CRLF from println = 24 bytes, an even
+     * count, so a player reading the port directly stays aligned on
+     * PCM16 samples after hearing the marker as a short click.
+     * Keep the length even if this text ever changes. */
     HWCDCSerial.println("AUDIO-START 48000 16 1");
 }
 

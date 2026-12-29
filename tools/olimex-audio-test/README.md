@@ -8,13 +8,15 @@ must stay high-impedance inputs, never outputs.
 
 On boot it immediately streams unfiltered 48 kHz mono PCM16
 little-endian samples on the native USB port (ACM0), preceded by
-one marker line: `AUDIO-START 48000 16 1` (21 bytes).
+one marker line: `AUDIO-START 48000 16 1` (24 bytes with CRLF, an
+even count so direct playback stays aligned on PCM16 samples;
+the marker is heard as a short click at the start).
 
 Build and flash:
 
     pio run -t upload
 
-Listen on Linux (the marker line is 21 bytes):
+Listen on Linux:
 
     ffplay -f s16le -ar 48000 -ch_layout mono -af volume=23dB -i /dev/ttyACM0
 

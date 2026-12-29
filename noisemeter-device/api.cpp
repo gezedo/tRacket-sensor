@@ -20,9 +20,25 @@
 #include "url-encode.h"
 
 #include <HTTPClient.h>
+#include <WiFiClient.h>
 #include <WiFiClientSecure.h>
 
 #include <cmath>
+
+namespace {
+/* Plain HTTP for a local test server, HTTPS with the pinned root
+ * certificate otherwise. The client objects must outlive the
+ * request, hence static storage. */
+bool beginHttp(HTTPClient& http, const String& url, const char* rootCA)
+{
+    static WiFiClient plain;
+    static WiFiClientSecure secure;
+    if (url.startsWith("http://"))
+        return http.begin(plain, url);
+    secure.setCACert(rootCA);
+    return http.begin(secure, url);
+}
+} // namespace
 
 API::Request::Request(const char endpoint[])
 {
@@ -46,16 +62,13 @@ API::Request& API::Request::addParam(const char param[], String value)
 std::optional<JsonDocument> API::sendAuthorizedRequest(
     const API::Request& req, String ctype)
 {
-    WiFiClientSecure client;
-    client.setCACert(rootCertificate());
-
 #ifdef API_VERBOSE
     SERIAL.print("[api] Authorized request: ");
     SERIAL.println(req.url);
 #endif
 
     HTTPClient https;
-    if (https.begin(client, req.url)) {
+    if (beginHttp(https, req.url, rootCertificate())) {
         https.addHeader("Content-Type", ctype);
         https.addHeader("Authorization", String("Token ") + token);
         https.addHeader("X-Tracket-Device", id);
@@ -71,16 +84,13 @@ std::optional<JsonDocument> API::sendAuthorizedRequest(
 
 std::optional<JsonDocument> API::sendNonauthorizedRequest(const API::Request& req)
 {
-    WiFiClientSecure client;
-    client.setCACert(rootCertificate());
-
 #ifdef API_VERBOSE
     SERIAL.print("[api] Non-authorized request: ");
     SERIAL.println(req.url);
 #endif
 
     HTTPClient https;
-    if (https.begin(client, req.url)) {
+    if (beginHttp(https, req.url, rootCertificate())) {
         https.addHeader("Content-Type", "application/x-www-form-urlencoded");
         https.addHeader("X-Tracket-Device", id);
         return sendHttpPOST(https, req.params);
@@ -247,9 +257,6 @@ std::optional<API::LatestSoftware> API::getLatestSoftware()
 {
     const auto request = Request("software/latest");
 
-    WiFiClientSecure client;
-    client.setCACert(rootCertificate());
-
     String endpoint = request.url + '?' + request.params;
 
 #ifdef API_VERBOSE
@@ -258,7 +265,7 @@ std::optional<API::LatestSoftware> API::getLatestSoftware()
 #endif
 
     HTTPClient https;
-    if (https.begin(client, endpoint)) {
+    if (beginHttp(https, endpoint, rootCertificate())) {
         const auto resp = sendHttpGET(https);
 
         if (resp && (*resp)["result"] == "ok") {

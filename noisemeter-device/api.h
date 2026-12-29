@@ -35,8 +35,11 @@ class HTTPClient;
  */
 class API
 {
-    /** API host / base URL. */
-    constexpr static const char Base[] = "https://api.tracket.info/v1/";
+    /** API host / base URL, overridable at build time. */
+#ifndef API_BASE_URL
+#define API_BASE_URL "https://api.tracket.info/v1/"
+#endif
+    constexpr static const char Base[] = API_BASE_URL;
 
     /** String builder to create URLs for API endpoints and requests. */
     struct Request {

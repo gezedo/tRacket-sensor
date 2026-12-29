@@ -8,6 +8,7 @@ cannot tell the difference:
   POST /v1/device/register   email=...            -> {"result":"ok","token":...}
   POST /v1/device            (authorized)         -> device config
   POST /v1/measurement       timestamp,min,max,mean -> {"result":"ok",...}
+  POST /v1/measurements      JSON array of measurements (batch upload)
   GET  /v1/software/latest                        -> no update offered
 
 Measurements are appended to measurements.jsonl next to this file
@@ -40,15 +41,18 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def form(self):
+    def body(self):
         length = int(self.headers.get("Content-Length", 0))
-        raw = self.rfile.read(length).decode()
+        return self.rfile.read(length).decode()
+
+    def form(self, raw):
         return {k: v[0] for k, v in parse_qs(raw).items()}
 
     def do_POST(self):
         path = urlparse(self.path).path
         device = self.headers.get("X-Tracket-Device", "?")
-        data = self.form()
+        raw = self.body()
+        data = self.form(raw)
         if path == "/v1/device/register":
             print(f"[{now()}] register device={device} email={data.get('email')}")
             self.reply({"result": "ok", "token": TOKEN})
@@ -67,6 +71,20 @@ class Handler(BaseHTTPRequestHandler):
             print(f"[{now()}] measurement device={device} "
                   f"ts={data.get('timestamp')} min={data.get('min')} "
                   f"mean={data.get('mean')} max={data.get('max')}")
+            self.reply({"result": "ok", "device_last_modified": now()})
+        elif path == "/v1/measurements":
+            # Batch upload: JSON array of measurement objects.
+            try:
+                entries = json.loads(raw)
+            except ValueError:
+                entries = []
+            with STORE.open("a") as f:
+                for entry in entries:
+                    record = {"received": now(), "device": device, **entry}
+                    f.write(json.dumps(record) + "\n")
+                    print(f"[{now()}] measurement device={device} "
+                          f"ts={entry.get('timestamp')} min={entry.get('min')} "
+                          f"mean={entry.get('mean')} max={entry.get('max')}")
             self.reply({"result": "ok", "device_last_modified": now()})
         else:
             print(f"[{now()}] unknown POST {path} {data}")

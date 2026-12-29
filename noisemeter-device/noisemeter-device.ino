@@ -57,7 +57,6 @@ static API::DeviceConfig config = {
 };
 
 static int uploadCountdown = 0;
-
 static int otaCountdown = 0; // zero to force check on first upload
 
 /** Storage instance to manage stored credentials. */

@@ -16,8 +16,7 @@ Build and flash:
 
 Listen on Linux (the marker line is 21 bytes):
 
-    stty -F /dev/ttyACM0 raw -echo
-    dd if=/dev/ttyACM0 bs=1 skip=21 status=none | ffplay -f s16le -ar 48000 -ch_layout mono -af volume=25dB -
+    ffplay -f s16le -ar 48000 -ch_layout mono -af volume=23dB -i /dev/ttyACM0
 
 The level is low by design: the SPH0645 gives -26 dBFS at 94 dB SPL,
 so normal speech lands near -60 dBFS. Add gain at playback and

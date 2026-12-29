@@ -20,7 +20,6 @@
 
 #include <cmath>
 
-
 #if defined(USE_MIC_IM64D130A)
 /** Sample size time duration to use for Leq calculation (seconds). */
 static constexpr auto LEQ_PERIOD = 1.f;
@@ -144,7 +143,6 @@ std::optional<float> SPLMeter::readMicrophoneData() noexcept
       const auto conv = src[i * 2] >> ((sizeof(int32_t) * 8u) - MIC_BITS);
       dst[i] = conv;
   }
-
 #endif
 
   // Apply equalization and calculate Z-weighted sum of squares,

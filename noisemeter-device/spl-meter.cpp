@@ -20,10 +20,6 @@
 
 #include <cmath>
 
-/* Audio quality test: when true, raw PCM16 samples are written to
- * SERIAL (native USB) instead of only computing decibel levels.
- * Toggled from the console with 'a'; see noisemeter-device.ino. */
-extern volatile bool audioStreamRaw;
 
 #if defined(USE_MIC_IM64D130A)
 /** Sample size time duration to use for Leq calculation (seconds). */
@@ -149,19 +145,6 @@ std::optional<float> SPLMeter::readMicrophoneData() noexcept
       dst[i] = conv;
   }
 
-  if (audioStreamRaw) {
-      /* Stream the unfiltered samples as PCM16 little-endian.
-       * dst holds MIC_BITS-bit signed values; scale down to 16 bits.
-       * This write can block if the host reads too slowly, in which
-       * case the I2S DMA drops samples: acceptable for a bench test,
-       * and the reason decibel printing is muted while streaming. */
-      static int16_t pcm[SAMPLE_RATE / 16];
-      const auto n = sread < (int)(sizeof(pcm) / sizeof(pcm[0]))
-          ? sread : (int)(sizeof(pcm) / sizeof(pcm[0]));
-      for (int i = 0; i < n; i++)
-          pcm[i] = (int16_t)(dst[i] / (1 << (MIC_BITS - 16)));
-      SERIAL.write(reinterpret_cast<const uint8_t *>(pcm), n * sizeof(int16_t));
-  }
 #endif
 
   // Apply equalization and calculate Z-weighted sum of squares,

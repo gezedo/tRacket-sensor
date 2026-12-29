@@ -57,6 +57,9 @@ static API::DeviceConfig config = {
 };
 
 static int uploadCountdown = 0;
+
+/* Audio quality test flag, read by SPLMeter::readMicrophoneData(). */
+volatile bool audioStreamRaw = false;
 static int otaCountdown = 0; // zero to force check on first upload
 
 /** Storage instance to manage stored credentials. */
@@ -287,9 +290,22 @@ void measurementHandler(void *)
   packets.emplace_front();
 
   while (1) {
+    /* Audio quality test: 'a' toggles raw PCM16 streaming on SERIAL.
+     * Decibel lines are muted while streaming so they do not pollute
+     * the binary stream. A marker line precedes the first samples so
+     * the host can find the start of the audio. */
+    if (SERIAL.available() && SERIAL.read() == 'a') {
+      audioStreamRaw = !audioStreamRaw;
+      if (audioStreamRaw)
+        SERIAL.println("AUDIO-START 48000 16 1");
+      else
+        SERIAL.println("AUDIO-STOP");
+    }
+
     if (const auto db = SPL.readMicrophoneData(); db) {
       packets.front().add(*db);
-      printReadingToConsole(*db);
+      if (!audioStreamRaw)
+        printReadingToConsole(*db);
     }
   }
 }

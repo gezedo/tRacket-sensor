@@ -246,10 +246,19 @@ void loop()
           readyCount = 0;
         }
       } else {
-        deviceLastModified = api.sendMeasurements(packets, ++packets.cbegin());
-        if (deviceLastModified) {
-          packets.erase(++packets.cbegin(), packets.cend());
-          readyCount = 0;
+        /* Send the oldest packets in bounded batches: serializing
+         * the whole queue at once grows without limit while the
+         * server is absent and fragments the heap. */
+        while (readyCount > 1) {
+          const auto batch = std::min<size_t>(readyCount, 100);
+          auto from = packets.cbegin();
+          std::advance(from, packets.size() - batch);
+          deviceLastModified = api.sendMeasurements(packets, from,
+            packets.cend());
+          if (!deviceLastModified)
+            break;
+          packets.erase(from, packets.cend());
+          readyCount -= batch;
         }
       }
 

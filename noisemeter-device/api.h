@@ -96,7 +96,8 @@ public:
     std::optional<String> sendMeasurement(const DataPacket& packet);
 
     std::optional<String> sendMeasurements(const std::list<DataPacket>& packets,
-        const std::list<DataPacket>::const_iterator from);
+        const std::list<DataPacket>::const_iterator from,
+        const std::list<DataPacket>::const_iterator to);
 
     /**
      * Sends diagnostic/analytic data to the server along with a DataPacket.

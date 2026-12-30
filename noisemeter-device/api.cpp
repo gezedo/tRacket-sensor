@@ -30,14 +30,18 @@ namespace {
  * certificate otherwise. The caller owns the client objects and
  * must keep them alive for the whole request. */
 bool beginHttp(HTTPClient& http, WiFiClient& plain,
-    WiFiClientSecure& secure, const String& url, const char* rootCA)
+    std::optional<WiFiClientSecure>& secure, const String& url,
+    const char* rootCA)
 {
     http.setConnectTimeout(5000);
     http.setTimeout(5000);
     if (url.startsWith("http://"))
         return http.begin(plain, url);
-    secure.setCACert(rootCA);
-    return http.begin(secure, url);
+    /* Constructed only for HTTPS: its allocation is large and
+     * must not be paid on plain-HTTP requests. */
+    secure.emplace();
+    secure->setCACert(rootCA);
+    return http.begin(*secure, url);
 }
 } // namespace
 
@@ -69,7 +73,7 @@ std::optional<JsonDocument> API::sendAuthorizedRequest(
 #endif
 
     WiFiClient plain;
-    WiFiClientSecure secure;
+    std::optional<WiFiClientSecure> secure;
     HTTPClient https;
     if (beginHttp(https, plain, secure, req.url, rootCertificate())) {
         https.addHeader("Content-Type", ctype);
@@ -93,7 +97,7 @@ std::optional<JsonDocument> API::sendNonauthorizedRequest(const API::Request& re
 #endif
 
     WiFiClient plain;
-    WiFiClientSecure secure;
+    std::optional<WiFiClientSecure> secure;
     HTTPClient https;
     if (beginHttp(https, plain, secure, req.url, rootCertificate())) {
         https.addHeader("Content-Type", "application/x-www-form-urlencoded");
@@ -186,13 +190,14 @@ API::API(UUID id_, String token_):
     id(id_), token(token_) {}
 
 std::optional<String> API::sendMeasurements(const std::list<DataPacket>& packets,
-    const std::list<DataPacket>::const_iterator from)
+    const std::list<DataPacket>::const_iterator from,
+    const std::list<DataPacket>::const_iterator to)
 {
     String send;
     JsonDocument doc;
     auto data = doc["data"].to<JsonArray>();
 
-    for (auto it = from; it != packets.cend(); it++) {
+    for (auto it = from; it != to; it++) {
         auto entry = data.add<JsonObject>();
         entry["timestamp"] = String(it->timestamp);
         entry["min"]       = std::lround(it->minimum);
@@ -272,7 +277,7 @@ std::optional<API::LatestSoftware> API::getLatestSoftware()
 #endif
 
     WiFiClient plain;
-    WiFiClientSecure secure;
+    std::optional<WiFiClientSecure> secure;
     HTTPClient https;
     if (beginHttp(https, plain, secure, endpoint, rootCertificate())) {
         const auto resp = sendHttpGET(https);

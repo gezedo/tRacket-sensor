@@ -265,6 +265,13 @@ void loop()
         SERIAL.println(" packets still need to be sent!");
       }
 
+      SERIAL.print("[diag] heap free=");
+      SERIAL.print(ESP.getFreeHeap());
+      SERIAL.print(" largest=");
+      SERIAL.print(ESP.getMaxAllocHeap());
+      SERIAL.print(" queued=");
+      SERIAL.println(packets.size());
+
 #if defined(BOARD_REV4) || defined(BOARD_REV123)
       // We have WiFi: also check for software updates
       if (otaCountdown <= 0) {

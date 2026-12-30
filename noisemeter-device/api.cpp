@@ -27,12 +27,13 @@
 
 namespace {
 /* Plain HTTP for a local test server, HTTPS with the pinned root
- * certificate otherwise. The client objects must outlive the
- * request, hence static storage. */
-bool beginHttp(HTTPClient& http, const String& url, const char* rootCA)
+ * certificate otherwise. The caller owns the client objects and
+ * must keep them alive for the whole request. */
+bool beginHttp(HTTPClient& http, WiFiClient& plain,
+    WiFiClientSecure& secure, const String& url, const char* rootCA)
 {
-    static WiFiClient plain;
-    static WiFiClientSecure secure;
+    http.setConnectTimeout(5000);
+    http.setTimeout(5000);
     if (url.startsWith("http://"))
         return http.begin(plain, url);
     secure.setCACert(rootCA);
@@ -67,8 +68,10 @@ std::optional<JsonDocument> API::sendAuthorizedRequest(
     SERIAL.println(req.url);
 #endif
 
+    WiFiClient plain;
+    WiFiClientSecure secure;
     HTTPClient https;
-    if (beginHttp(https, req.url, rootCertificate())) {
+    if (beginHttp(https, plain, secure, req.url, rootCertificate())) {
         https.addHeader("Content-Type", ctype);
         https.addHeader("Authorization", String("Token ") + token);
         https.addHeader("X-Tracket-Device", id);
@@ -89,8 +92,10 @@ std::optional<JsonDocument> API::sendNonauthorizedRequest(const API::Request& re
     SERIAL.println(req.url);
 #endif
 
+    WiFiClient plain;
+    WiFiClientSecure secure;
     HTTPClient https;
-    if (beginHttp(https, req.url, rootCertificate())) {
+    if (beginHttp(https, plain, secure, req.url, rootCertificate())) {
         https.addHeader("Content-Type", "application/x-www-form-urlencoded");
         https.addHeader("X-Tracket-Device", id);
         return sendHttpPOST(https, req.params);
@@ -108,11 +113,12 @@ std::optional<JsonDocument> API::sendHttpGET(HTTPClient& https)
     const auto code = https.GET();
     if (code == HTTP_CODE_OK || code == HTTP_CODE_MOVED_PERMANENTLY) {
         return handleHttpResponse(https);
-#ifdef API_VERBOSE
     } else {
+#ifdef API_VERBOSE
         SERIAL.print("[api] HTTP error: ");
         SERIAL.println(code);
 #endif
+        https.end();
     }
 
     return {};
@@ -128,11 +134,12 @@ std::optional<JsonDocument> API::sendHttpPOST(HTTPClient& https, const String& p
     const auto code = https.POST(payload);
     if (code == HTTP_CODE_OK || code == HTTP_CODE_MOVED_PERMANENTLY) {
         return handleHttpResponse(https);
-#ifdef API_VERBOSE
     } else {
+#ifdef API_VERBOSE
         SERIAL.print("[api] HTTP error: ");
         SERIAL.println(code);
 #endif
+        https.end();
     }
 
     return {};
@@ -264,8 +271,10 @@ std::optional<API::LatestSoftware> API::getLatestSoftware()
     SERIAL.println(endpoint);
 #endif
 
+    WiFiClient plain;
+    WiFiClientSecure secure;
     HTTPClient https;
-    if (beginHttp(https, endpoint, rootCertificate())) {
+    if (beginHttp(https, plain, secure, endpoint, rootCertificate())) {
         const auto resp = sendHttpGET(https);
 
         if (resp && (*resp)["result"] == "ok") {

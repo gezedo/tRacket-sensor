@@ -45,7 +45,10 @@ constexpr auto WIFI_NEW_CONNECT_TIMEOUT_SEC = 20;
 /** Specifies how frequently to check for OTA updates from our server. */
 constexpr auto OTA_INTERVAL_SEC = HR_TO_SEC(24);
 /** Maximum number of data packets to retain when WiFi is unavailable. */
-constexpr auto MAX_SAVED_PACKETS = 7 * 24 * 60;
+/* At roughly 48 bytes per queued packet, 3000 packets use about
+ * 144 KB of heap and leave room to work; a larger cap would
+ * exhaust the heap before it was ever reached. */
+constexpr auto MAX_SAVED_PACKETS = 3000;
 
 /* Defaults used until the server config is fetched. Without them,
  * measurementFrequency is 0 in UPLOAD_DISABLED builds (config is
@@ -250,7 +253,7 @@ void loop()
          * the whole queue at once grows without limit while the
          * server is absent and fragments the heap. */
         while (readyCount > 1) {
-          const auto batch = std::min<size_t>(readyCount, 100);
+          const auto batch = std::min<size_t>(readyCount, 50);
           auto from = packets.cbegin();
           std::advance(from, packets.size() - batch);
           deviceLastModified = api.sendMeasurements(packets, from,

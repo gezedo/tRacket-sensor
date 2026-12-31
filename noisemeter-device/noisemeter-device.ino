@@ -45,10 +45,10 @@ constexpr auto WIFI_NEW_CONNECT_TIMEOUT_SEC = 20;
 /** Specifies how frequently to check for OTA updates from our server. */
 constexpr auto OTA_INTERVAL_SEC = HR_TO_SEC(24);
 /** Maximum number of data packets to retain when WiFi is unavailable. */
-/* At roughly 48 bytes per queued packet, 3000 packets use about
- * 144 KB of heap and leave room to work; a larger cap would
+/* At roughly 48 bytes per queued packet, 2000 packets use about
+ * 96 KB of heap and leave a wide margin; a larger cap would
  * exhaust the heap before it was ever reached. */
-constexpr auto MAX_SAVED_PACKETS = 3000;
+constexpr auto MAX_SAVED_PACKETS = 2000;
 
 /* Defaults used until the server config is fetched. Without them,
  * measurementFrequency is 0 in UPLOAD_DISABLED builds (config is
@@ -74,7 +74,6 @@ static bool firstSend;
  * Outputs the given decibel reading over serial.
  * @param reading The decibel reading to display
  */
-void printReadingToConsole(double reading);
 
 void otaUpdateCheck(API&);
 
@@ -272,11 +271,6 @@ void loop()
           config = *deviceConfig;
       }
 
-      if (readyCount > 0) {
-        SERIAL.print(readyCount);
-        SERIAL.println(" packets still need to be sent!");
-      }
-
       SERIAL.print("[diag] heap free=");
       SERIAL.print(ESP.getFreeHeap());
       SERIAL.print(" largest=");
@@ -308,22 +302,8 @@ void measurementHandler(void *)
   while (1) {
     if (const auto db = SPL.readMicrophoneData(); db) {
       packets.front().add(*db);
-      printReadingToConsole(*db);
     }
   }
-}
-
-void printReadingToConsole(double reading)
-{
-  String output;
-  output += std::lround(reading);
-  output += "dB";
-
-  const auto currentCount = packets.front().count;
-  if (currentCount > 1) {
-    output += " [+" + String(currentCount - 1) + " more]";
-  }
-  SERIAL.println(output);
 }
 
 void otaUpdateCheck(API& api)

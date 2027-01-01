@@ -11,11 +11,18 @@ cannot tell the difference:
   POST /v1/measurements      JSON array of measurements (batch upload)
   GET  /v1/software/latest                        -> no update offered
 
-Measurements are appended to measurements.jsonl next to this file
-and printed as they arrive. Storage is idempotent: a measurement
-whose (device, timestamp) pair is already stored is acknowledged
-but not stored again, so a sensor retrying after a lost reply
-cannot create duplicates.
+Measurements are stored in measurements.db (SQLite, standard
+library) next to this file, and also appended to
+measurements.jsonl as a plain-text log. Storage is idempotent:
+(device, timestamp) is the primary key, so a measurement already
+stored is acknowledged but not stored again, and a sensor
+retrying after a lost reply cannot create duplicates. An
+existing measurements.jsonl is imported into the database, and
+lines appended to it by an older server version are picked up
+on the next start. Queries are indexed by timestamp, so neither
+the duplicate check nor the dashboard slows down as the data
+grows: at one measurement a minute, a year is about 525,000
+rows, and a 24 h chart reads only its 1,440.
 
 A small dashboard is served for humans, mirroring what the
 tRacket project dashboard shows for a device:
@@ -32,6 +39,7 @@ Usage: python3 server.py [port]   (default 8080)
 """
 import json
 import secrets
+import sqlite3
 import sys
 import threading
 from datetime import datetime, timedelta, timezone
@@ -40,6 +48,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 STORE = Path(__file__).with_name("measurements.jsonl")
+DB_PATH = Path(__file__).with_name("measurements.db")
 TOKEN = secrets.token_hex(16)
 LOCK = threading.Lock()
 
@@ -61,41 +70,138 @@ def parse_ts(value):
     return ts
 
 
-def measurement_key(record):
-    return (record.get("device", "?"), record.get("timestamp"))
+def open_db():
+    db = sqlite3.connect(DB_PATH, check_same_thread=False)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS measurements ("
+        " device TEXT NOT NULL,"
+        " ts_ms INTEGER NOT NULL,"
+        " min REAL, mean REAL, max REAL,"
+        " received TEXT,"
+        " PRIMARY KEY (device, ts_ms))")
+    db.execute(
+        "CREATE INDEX IF NOT EXISTS measurements_ts"
+        " ON measurements (ts_ms)")
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS meta ("
+        " key TEXT PRIMARY KEY, value TEXT)")
+    db.commit()
+    return db
 
 
-def load_seen():
-    """(device, timestamp) pairs already in the store."""
-    seen = set()
-    if STORE.exists():
-        for line in STORE.read_text().splitlines():
-            try:
-                seen.add(measurement_key(json.loads(line)))
-            except ValueError:
-                continue
-    return seen
+DB = open_db()
 
 
-SEEN = load_seen()
+def meta_get(key, default=0):
+    row = DB.execute("SELECT value FROM meta WHERE key = ?",
+                     (key,)).fetchone()
+    return int(row[0]) if row else default
+
+
+def meta_set(key, value):
+    DB.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+               (key, str(value)))
+
+
+def insert_measurement(device, entry, received):
+    """Insert one measurement; True when stored, False when the
+    (device, timestamp) pair was already present or unusable."""
+    ts = parse_ts(entry.get("timestamp"))
+    if ts is None or ts.year < 2020:
+        return None
+    try:
+        values = (device, int(ts.timestamp() * 1000),
+                  float(entry["min"]), float(entry["mean"]),
+                  float(entry["max"]), received)
+    except (KeyError, TypeError, ValueError):
+        return None
+    cursor = DB.execute(
+        "INSERT OR IGNORE INTO measurements"
+        " (device, ts_ms, min, mean, max, received)"
+        " VALUES (?, ?, ?, ?, ?, ?)", values)
+    return cursor.rowcount > 0
+
+
+def import_jsonl():
+    """Import measurements.jsonl lines not yet in the database.
+
+    The imported byte offset is remembered, so restarting only
+    reads the tail; INSERT OR IGNORE makes re-importing harmless
+    anyway. This covers both the first migration and lines an
+    older server version appended in the meantime.
+    """
+    if not STORE.exists():
+        return
+    offset = meta_get("jsonl_offset")
+    size = STORE.stat().st_size
+    if size < offset:  # log rotated or truncated: start over
+        offset = 0
+    if size == offset:
+        return
+    with STORE.open("rb") as f:
+        f.seek(offset)
+        chunk = f.read()
+    # Only consume complete lines; a partial last line (crash
+    # mid-append) is left for the next start.
+    end = chunk.rfind(b"\n")
+    if end < 0:
+        return
+    chunk = chunk[:end + 1]
+    imported = duplicates = skipped = 0
+    for line in chunk.decode(errors="replace").splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            skipped += 1
+            continue
+        result = insert_measurement(record.get("device", "?"), record,
+                                    record.get("received"))
+        if result is None:
+            skipped += 1
+        elif result:
+            imported += 1
+        else:
+            duplicates += 1
+    meta_set("jsonl_offset", offset + len(chunk))
+    meta_set("duplicates_removed",
+             meta_get("duplicates_removed") + duplicates)
+    meta_set("skipped", meta_get("skipped") + skipped)
+    DB.commit()
+    if imported or duplicates or skipped:
+        print(f"[{now()}] imported {imported} measurement(s) from "
+              f"{STORE.name} ({duplicates} duplicate(s), "
+              f"{skipped} skipped)", flush=True)
+
+
+with LOCK:
+    import_jsonl()
 
 
 def store_measurement(device, entry):
-    """Append one measurement unless it is already stored.
+    """Store one measurement unless it is already stored.
 
     Returns True when stored, False when it was a duplicate.
     Duplicates are still acknowledged to the sensor, so its
     queue drains instead of retrying forever.
     """
-    record = {"received": now(), "device": device, **entry}
+    received = now()
     with LOCK:
-        if measurement_key(record) in SEEN:
-            print(f"[{now()}] duplicate measurement ignored "
-                  f"device={device} ts={entry.get('timestamp')}", flush=True)
-            return False
-        with STORE.open("a") as f:
-            f.write(json.dumps(record) + "\n")
-        SEEN.add(measurement_key(record))
+        result = insert_measurement(device, entry, received)
+        if result:
+            record = {"received": received, "device": device, **entry}
+            with STORE.open("a") as f:
+                f.write(json.dumps(record) + "\n")
+            meta_set("jsonl_offset", STORE.stat().st_size)
+        DB.commit()
+    if result is None:
+        print(f"[{now()}] measurement with unusable timestamp ignored "
+              f"device={device} ts={entry.get('timestamp')}", flush=True)
+        return False
+    if not result:
+        print(f"[{now()}] duplicate measurement ignored "
+              f"device={device} ts={entry.get('timestamp')}", flush=True)
+        return False
     print(f"[{now()}] measurement device={device} "
           f"ts={entry.get('timestamp')} min={entry.get('min')} "
           f"mean={entry.get('mean')} max={entry.get('max')}", flush=True)
@@ -103,50 +209,33 @@ def store_measurement(device, entry):
 
 
 def read_measurements(hours=None, device=None):
-    """Stored measurements, deduplicated and sorted by timestamp.
+    """Stored measurements in the requested range, oldest first.
 
-    Legacy duplicate lines in the store are collapsed here too,
-    so an old measurements.jsonl graphs correctly. Records with
-    an unusable timestamp (for example a packet stamped before
-    the clock was set) are skipped and counted.
+    The timestamp index keeps this proportional to the range
+    asked for, not to everything ever stored.
     """
-    records = {}
-    duplicates = 0
-    skipped = 0
-    if STORE.exists():
-        for line in STORE.read_text().splitlines():
-            try:
-                record = json.loads(line)
-            except ValueError:
-                skipped += 1
-                continue
-            ts = parse_ts(record.get("timestamp"))
-            if ts is None or ts.year < 2020:
-                skipped += 1
-                continue
-            if device and record.get("device") != device:
-                continue
-            key = measurement_key(record)
-            if key in records:
-                duplicates += 1
-                continue
-            try:
-                record = {
-                    "timestamp": ts.astimezone(timezone.utc).isoformat(),
-                    "device": record.get("device", "?"),
-                    "min": float(record["min"]),
-                    "mean": float(record["mean"]),
-                    "max": float(record["max"]),
-                }
-            except (KeyError, TypeError, ValueError):
-                skipped += 1
-                continue
-            records[key] = (ts, record)
-    ordered = [record for _, record in sorted(records.values())]
-    if hours is not None and ordered:
+    query = ("SELECT ts_ms, device, min, mean, max FROM measurements")
+    clauses, params = [], []
+    if hours is not None:
         cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
-        ordered = [r for r in ordered if parse_ts(r["timestamp"]) >= cutoff]
-    return ordered, duplicates, skipped
+        clauses.append("ts_ms >= ?")
+        params.append(int(cutoff.timestamp() * 1000))
+    if device:
+        clauses.append("device = ?")
+        params.append(device)
+    if clauses:
+        query += " WHERE " + " AND ".join(clauses)
+    query += " ORDER BY ts_ms"
+    with LOCK:
+        rows = DB.execute(query, params).fetchall()
+        duplicates = meta_get("duplicates_removed")
+        skipped = meta_get("skipped")
+    measurements = [{
+        "timestamp": datetime.fromtimestamp(
+            ts_ms / 1000, timezone.utc).isoformat(),
+        "device": dev, "min": mn, "mean": mean, "max": mx,
+    } for ts_ms, dev, mn, mean, mx in rows]
+    return measurements, duplicates, skipped
 
 
 DASHBOARD = """<!DOCTYPE html>

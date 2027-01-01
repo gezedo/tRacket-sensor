@@ -20,11 +20,19 @@ and an email address. The sensor registers with this server, then
 sends min/mean/max aggregates every five minutes. They are printed
 here and appended to `measurements.jsonl`.
 
-Storage is idempotent: a measurement whose (device, timestamp)
-pair is already stored is acknowledged but not stored again, so a
-sensor retrying after a lost reply cannot create duplicates.
-Duplicate lines already present in an old `measurements.jsonl`
-are collapsed when the data is read back.
+Measurements are stored in `measurements.db` (SQLite, standard
+library) and also appended to `measurements.jsonl` as a
+plain-text log. Storage is idempotent: (device, timestamp) is
+the primary key, so a measurement already stored is
+acknowledged but not stored again, and a sensor retrying after
+a lost reply cannot create duplicates. An existing
+`measurements.jsonl` is imported into the database on start,
+including lines an older server version appended in the
+meantime; duplicate lines in it are collapsed at import.
+Queries are indexed by timestamp, so the duplicate check and
+the dashboard stay fast as the data grows: at one measurement
+a minute a year is about 525,000 rows, and a 24 h chart reads
+only its 1,440.
 
 ## Dashboard
 
